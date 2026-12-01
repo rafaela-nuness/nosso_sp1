@@ -2,6 +2,7 @@
 import os
 from urllib.parse import quote
 
+
 from django.contrib.auth.hashers import check_password, make_password
 from django.conf import settings
 from django.http import Http404
@@ -10,6 +11,8 @@ from django.utils.dateparse import parse_datetime
 from django.shortcuts import render, redirect, get_object_or_404
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
+
+from .moderacao import analisar_comentario
 
 from .models import (
     Noticia,
@@ -65,11 +68,48 @@ def redirecionar_painel(request):
     return redirect("painel")
 
 
-# PÁGINA INICIAL
+
+
+
+
+
+
+
+
+
+
+
+
+
+#pagina inicial
 def home(request):
-    publicacoes = Noticia.objects.filter(
-        status="publicado"
-    ).order_by("-data_criacao")
+    from types import SimpleNamespace
+    from .modelos_supabase import SupabaseNoticia
+
+    noticias = (
+        SupabaseNoticia.objects
+        .filter(status="publicado")
+        .select_related("categoria")
+        .order_by("-data_publicacao")
+    )
+
+    publicacoes = [
+        SimpleNamespace(
+            id=noticia.id,
+            titulo=noticia.titulo,
+            resumo=noticia.resumo,
+            categoria=(
+                noticia.categoria.nome
+                if noticia.categoria_id
+                else "Sem categoria"
+            ),
+            local=noticia.local,
+            regiao=noticia.regiao,
+            imagem_url=noticia.imagem,
+            data_criacao=noticia.data_publicacao,
+        )
+        for noticia in noticias
+    ]
 
     return render(
         request,
@@ -78,71 +118,192 @@ def home(request):
     )
 
 
-# LOGIN
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 def login(request):
+    import json
+    import urllib.request
+    import urllib.error
+
+    from django.conf import settings
+    from .modelos_supabase import SupabaseUsuario
+
     erro = ""
 
     if request.method == "POST":
         email = request.POST.get("email", "").strip()
         senha = request.POST.get("senha", "")
 
-        request.session.flush()
+        if not email or not senha:
+            erro = "Preencha o e-mail e a senha."
 
-        # LOGIN TEMPORÁRIO DE JORNALISTA
-        if email.lower() == EMAIL_JORNALISTA.lower() and senha == SENHA_JORNALISTA:
-            request.session["usuario_tipo"] = "jornalista"
-            request.session["usuario_email"] = EMAIL_JORNALISTA
-            request.session["usuario_nome"] = "João Silva"
+        else:
+            url = (
+                settings.SUPABASE_URL.rstrip("/")
+                + "/auth/v1/token?grant_type=password"
+            )
 
-            return redirect("painel")
+            dados = json.dumps({
+                "email": email,
+                "password": senha,
+            }).encode("utf-8")
 
-        # LOGIN TEMPORÁRIO DE ADMINISTRADOR
-        elif email.lower() == EMAIL_ADMIN.lower() and senha == SENHA_ADMIN:
-            request.session["usuario_tipo"] = "administrador"
-            request.session["usuario_email"] = EMAIL_ADMIN
-            request.session["usuario_nome"] = "Administrador"
+            requisicao = urllib.request.Request(
+                url,
+                data=dados,
+                headers={
+                    "apikey": settings.SUPABASE_ANON_KEY,
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
 
-            return redirect("administracao")
+            try:
+                with urllib.request.urlopen(
+                    requisicao,
+                    timeout=15
+                ) as resposta:
+                    resultado = json.loads(
+                        resposta.read().decode("utf-8")
+                    )
 
-        # LOGIN TEMPORÁRIO DE LEITOR
-        elif email.lower() == EMAIL_LEITOR.lower() and senha == SENHA_LEITOR:
-            request.session["usuario_tipo"] = "leitor"
-            request.session["usuario_email"] = EMAIL_LEITOR
-            request.session["usuario_nome"] = "Leitor"
+                usuario_auth = resultado.get("user", {})
+                usuario_id = usuario_auth.get("id")
 
-            return redirect("portal_leitor")
+                if not usuario_id:
+                    erro = "Não foi possível identificar o usuário."
 
-        # LOGIN DE LEITORES CADASTRADOS NO BANCO
-        leitor = Leitor.objects.filter(
-            email__iexact=email
-        ).first()
+                else:
+                    usuario = SupabaseUsuario.objects.filter(
+                        id=usuario_id
+                    ).first()
 
-        if leitor and check_password(senha, leitor.senha):
-            iniciar_sessao_leitor(request, leitor)
+                    if not usuario:
+                        erro = "Usuário não encontrado no cadastro do portal."
 
-            if leitor.jornalista:
-                return redirect("painel")
+                    else:
+                        tipo = usuario.tipo_usuario
 
-            return redirect("portal_leitor")
+                        destinos = {
+                            "leitor": "portal_leitor",
+                            "jornalista": "painel",
+                            "administrador": "administracao",
+                        }
 
-        erro = "E-mail ou senha incorretos."
+                        if tipo not in destinos:
+                            erro = "Tipo de usuário não reconhecido."
+
+                        else:
+                            request.session.flush()
+
+                            request.session["usuario_tipo"] = tipo
+                            request.session["usuario_email"] = usuario.email
+                            request.session["usuario_nome"] = usuario.nome
+
+                            return redirect(destinos[tipo])
+
+            except urllib.error.HTTPError:
+                erro = "E-mail ou senha incorretos."
+
+            except (urllib.error.URLError, TimeoutError):
+                erro = "Não foi possível conectar ao serviço de login."
+
+            except Exception:
+                erro = "Ocorreu um erro ao realizar o login."
 
     return render(
         request,
         "noticias/login.html",
-        {"erro": erro},
+        {"erro": erro}
     )
 
 
-def iniciar_sessao_leitor(request, leitor):
-    request.session.flush()
 
-    request.session["usuario_tipo"] = (
-        "jornalista" if leitor.jornalista else "leitor"
-    )
 
-    request.session["usuario_email"] = leitor.email
-    request.session["usuario_nome"] = leitor.nome
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 # LOGOUT
@@ -151,30 +312,99 @@ def logout(request):
     return redirect("login")
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 # DETALHES DA NOTÍCIA E COMENTÁRIOS
 def noticia(request):
+    from types import SimpleNamespace
+    from .modelos_supabase import (
+        SupabaseNoticia,
+        SupabaseComentario,
+    )
+
     publicacao_id = request.GET.get("id", "")
 
     if not publicacao_id.isdigit():
         raise Http404("Notícia não encontrada.")
 
-    if eh_administrador(request):
-        publicacao = get_object_or_404(
-            Noticia,
-            id=publicacao_id,
-        )
-    else:
-        publicacao = get_object_or_404(
-            Noticia,
-            id=publicacao_id,
-            status="publicado",
-        )
+    # Busca a notícia diretamente no Supabase
+    consulta = SupabaseNoticia.objects.select_related(
+        "categoria",
+        "autor",
+    )
+
+    if not eh_administrador(request):
+        consulta = consulta.filter(status="publicado")
+
+    noticia_db = get_object_or_404(
+        consulta,
+        id=int(publicacao_id),
+    )
+
+    # Adapta os campos para manter compatibilidade com o template antigo
+    publicacao = SimpleNamespace(
+        id=noticia_db.id,
+        titulo=noticia_db.titulo,
+        resumo=noticia_db.resumo,
+        conteudo=noticia_db.conteudo,
+        categoria=(
+            noticia_db.categoria.nome
+            if noticia_db.categoria_id
+            else "Sem categoria"
+        ),
+        local=noticia_db.local,
+        bairro=noticia_db.bairro,
+        rua=noticia_db.rua,
+        regiao=noticia_db.regiao,
+        imagem=noticia_db.imagem,
+        imagem_url=noticia_db.imagem,
+        tags=noticia_db.tags,
+        status=noticia_db.status,
+        data_criacao=noticia_db.data_publicacao,
+        autor=(
+            noticia_db.autor.nome
+            if noticia_db.autor_id
+            else "Redação Nosso SP"
+        ),
+    )
 
     erro_comentario = ""
 
     if request.method == "POST":
         texto = request.POST.get("comentario", "").strip()
         nome = request.session.get("usuario_nome", "").strip()
+        email = request.session.get("usuario_email", "").strip()
 
         if not usuario_logado(request) and not eh_leitor(request):
             erro_comentario = "Entre na sua conta para comentar."
@@ -183,22 +413,72 @@ def noticia(request):
             erro_comentario = "Escreva seu comentário."
 
         else:
-            Comentario.objects.create(
-                noticia=publicacao,
-                nome=nome[:100] or "Leitor",
-                autor_email=request.session.get("usuario_email", ""),
-                texto=texto,
-                aprovado=True,
-            )
+            resultado_moderacao = analisar_comentario(texto)
 
-            return redirect(
-                f"/noticia/?id={publicacao.id}&enviado=1"
-            )
+            if resultado_moderacao["bloqueado"]:
+                erro_comentario = resultado_moderacao["mensagem"]
 
-    comentarios_publicados = Comentario.objects.filter(
-        noticia=publicacao,
-        aprovado=True,
-    ).order_by("-data_criacao")
+            else:
+                # A gravação no Supabase depende do UUID do usuário.
+                # Não usamos o e-mail como se fosse o UUID.
+                from .modelos_supabase import SupabaseUsuario
+
+                usuario_db = SupabaseUsuario.objects.filter(
+                    email__iexact=email
+                ).first()
+
+                if not usuario_db:
+                    erro_comentario = (
+                        "Não foi possível identificar sua conta "
+                        "no banco de dados."
+                    )
+                else:
+                    SupabaseComentario.objects.create(
+                        noticia=noticia_db,
+                        usuario=usuario_db,
+                        conteudo=texto,
+                        status="publicado",
+                        data_criacao=timezone.now(),
+                    )
+
+                    return redirect(
+                        f"/noticia/?id={noticia_db.id}&enviado=1"
+                    )
+
+
+
+
+
+    # Busca comentários publicados e seus respectivos autores
+    comentarios_db = (
+        SupabaseComentario.objects
+        .filter(
+            noticia_id=noticia_db.id,
+            status="publicado",
+        )
+        .select_related("usuario")
+        .order_by("-data_criacao")
+    )
+
+    # Adapta os comentários para o formato esperado pelo template antigo
+    comentarios_publicados = [
+        SimpleNamespace(
+            id=comentario.id,
+            nome=(
+                comentario.usuario.nome
+                if comentario.usuario_id
+                else "Leitor"
+            ),
+            texto=comentario.conteudo,
+            data_criacao=comentario.data_criacao,
+            autor_email=(
+                comentario.usuario.email
+                if comentario.usuario_id
+                else ""
+            ),
+        )
+        for comentario in comentarios_db
+    ]
 
     favoritos_ids = request.session.get("favoritos", [])
 
@@ -233,10 +513,53 @@ def noticia(request):
                 "jornalista",
                 "administrador",
             ],
-            "favorita": publicacao.id in favoritos_ids,
+            "favorita": noticia_db.id in favoritos_ids,
             "nome_leitor": request.session.get("usuario_nome", ""),
         },
     )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 # PAINEL DO JORNALISTA
@@ -446,17 +769,109 @@ def moderar_noticia(request, id, acao):
     return redirect("/administracao/#aprovar")
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 # EXPLORAR NOTÍCIAS — ACESSO PÚBLICO
 def explorar(request):
-    publicacoes = Noticia.objects.filter(
+    from types import SimpleNamespace
+    from .modelos_supabase import SupabaseNoticia
+
+    noticias_banco = SupabaseNoticia.objects.filter(
         status="publicado"
-    ).order_by("-data_criacao")
+    ).select_related(
+        "categoria", "autor"
+    ).order_by("-data_publicacao")
+
+    publicacoes = []
+
+    for noticia in noticias_banco:
+        publicacoes.append(
+            SimpleNamespace(
+                id=noticia.id,
+                titulo=noticia.titulo,
+                resumo=noticia.resumo,
+                categoria=(
+                    noticia.categoria.nome
+                    if noticia.categoria else ""
+                ),
+                local=noticia.local,
+                bairro=noticia.bairro,
+                rua=noticia.rua,
+                regiao=noticia.regiao,
+                imagem_url=noticia.imagem,
+                conteudo=noticia.conteudo,
+                tags=noticia.tags,
+                status=noticia.status,
+                data_criacao=noticia.data_publicacao,
+                autor_email=(
+                    noticia.autor.email
+                    if noticia.autor else ""
+                ),
+            )
+        )
 
     return render(
         request,
         "noticias/explorar.html",
         {"publicacoes": publicacoes},
     )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 # PUBLICAÇÕES — JORNALISTA
@@ -537,9 +952,62 @@ def administracao(request):
     )
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 # CADASTRO DE LEITORES
 def cadastro_leitor(request):
+    import json
+    import urllib.request
+    import urllib.error
+
+    from django.conf import settings
+    from django.utils import timezone
+
+    from .modelos_supabase import SupabaseUsuario
+
     erro = ""
+    sucesso = ""
     dados = {}
 
     if request.method == "POST":
@@ -553,6 +1021,7 @@ def cadastro_leitor(request):
             "email": email,
         }
 
+        # VALIDAÇÃO DOS CAMPOS
         if not nome or not email or not senha:
             erro = "Preencha todos os campos."
 
@@ -565,59 +1034,246 @@ def cadastro_leitor(request):
         elif senha != confirmar:
             erro = "As senhas não coincidem."
 
-        elif Leitor.objects.filter(email__iexact=email).exists():
+        elif SupabaseUsuario.objects.filter(
+            email__iexact=email
+        ).exists():
             erro = "Já existe uma conta com este e-mail."
 
         else:
-            leitor = Leitor.objects.create(
-                nome=nome,
-                email=email,
-                senha=make_password(senha),
+            url = (
+                settings.SUPABASE_URL.rstrip("/")
+                + "/auth/v1/signup"
             )
 
-            iniciar_sessao_leitor(request, leitor)
+            dados_auth = json.dumps({
+                "email": email,
+                "password": senha,
+                "data": {
+                    "nome": nome,
+                },
+            }).encode("utf-8")
 
-            return redirect("home")
+            requisicao = urllib.request.Request(
+                url,
+                data=dados_auth,
+                headers={
+                    "apikey": settings.SUPABASE_ANON_KEY,
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+
+            try:
+                # ENVIA O CADASTRO PARA O SUPABASE AUTH
+                with urllib.request.urlopen(
+                    requisicao,
+                    timeout=15
+                ) as resposta:
+                    resultado = json.loads(
+                        resposta.read().decode("utf-8")
+                    )
+
+                usuario_auth = resultado.get("user") or {}
+                usuario_id = usuario_auth.get("id")
+
+                if not usuario_id:
+                    erro = "Não foi possível concluir o cadastro."
+
+                else:
+                    # CRIA OU RECUPERA O PERFIL NA TABELA USUARIOS
+                    usuario, criado = SupabaseUsuario.objects.get_or_create(
+                        id=usuario_id,
+                        defaults={
+                            "nome": nome,
+                            "email": email,
+                            "tipo_usuario": "leitor",
+                            "foto_perfil": "",
+                            "data_cadastro": timezone.now(),
+                        },
+                    )
+
+                    # SE O PERFIL JÁ EXISTIR, ATUALIZA OS DADOS
+                    if not criado:
+                        usuario.nome = nome
+                        usuario.email = email
+                        usuario.save(
+                            update_fields=["nome", "email"]
+                        )
+
+                    # SE O SUPABASE LIBEROU A SESSÃO
+                    if resultado.get("access_token"):
+                        request.session.flush()
+
+                        request.session["usuario_tipo"] = "leitor"
+                        request.session["usuario_email"] = usuario.email
+                        request.session["usuario_nome"] = usuario.nome
+
+                        return redirect("home")
+
+                    # SE PRECISAR CONFIRMAR O E-MAIL
+                    else:
+                        sucesso = (
+                            "Cadastro criado com sucesso! "
+                            "Verifique seu e-mail para confirmar "
+                            "sua conta antes de entrar."
+                        )
+
+            except urllib.error.HTTPError as e:
+                erro = (
+                    "Não foi possível realizar o cadastro. "
+                    "Verifique os dados ou tente outro e-mail."
+                )
+
+            except (urllib.error.URLError, TimeoutError):
+                erro = (
+                    "Não foi possível conectar ao serviço de cadastro."
+                )
+
+            except Exception:
+                erro = "Ocorreu um erro ao realizar o cadastro."
 
     return render(
         request,
         "noticias/cadastro_leitor.html",
-        {"erro": erro, "dados": dados},
+        {
+            "erro": erro,
+            "sucesso": sucesso,
+            "dados": dados,
+        },
     )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 # PORTAL DO LEITOR
 def portal_leitor(request):
+    from types import SimpleNamespace
+
+    from .modelos_supabase import (
+        SupabaseUsuario,
+        SupabaseNoticia,
+        SupabaseComentario,
+        SupabaseSolicitacaoJornalista,
+    )
+
     if not eh_leitor(request):
         return redirect("login")
 
-    leitor = Leitor.objects.filter(
-        email__iexact=request.session.get("usuario_email", "")
+    email = request.session.get("usuario_email", "")
+
+    # Busca o usuário no Supabase
+    leitor = SupabaseUsuario.objects.filter(
+        email__iexact=email
     ).first()
 
-    if leitor and leitor.jornalista:
+    # Se for jornalista, redireciona para o painel
+    if leitor and leitor.tipo_usuario == "jornalista":
         request.session["usuario_tipo"] = "jornalista"
         return redirect("painel")
 
+    # Busca a solicitação de jornalista
     solicitacao = None
 
     if leitor:
-        solicitacao = leitor.solicitacoes.order_by(
-            "-data_criacao"
-        ).first()
+        solicitacao = SupabaseSolicitacaoJornalista.objects.filter(
+            leitor=leitor
+        ).order_by("-data_criacao").first()
 
+    # Favoritos mantidos na sessão
     favoritos_ids = request.session.get("favoritos", [])
 
-    noticias_salvas = Noticia.objects.filter(
+    noticias_banco = SupabaseNoticia.objects.filter(
         id__in=favoritos_ids,
         status="publicado",
-    ).order_by("-data_criacao")
-
-    meus_comentarios = Comentario.objects.filter(
-        autor_email=request.session.get("usuario_email")
     ).select_related(
-        "noticia"
-    ).order_by("-data_criacao")
+        "categoria", "autor"
+    ).order_by("-data_publicacao")
+
+    noticias_salvas = []
+
+    for noticia in noticias_banco:
+        noticias_salvas.append(
+            SimpleNamespace(
+                id=noticia.id,
+                titulo=noticia.titulo,
+                resumo=noticia.resumo,
+                categoria=(
+                    noticia.categoria.nome
+                    if noticia.categoria else ""
+                ),
+                local=noticia.local,
+                bairro=noticia.bairro,
+                rua=noticia.rua,
+                regiao=noticia.regiao,
+                imagem_url=noticia.imagem,
+                conteudo=noticia.conteudo,
+                tags=noticia.tags,
+                status=noticia.status,
+                data_criacao=noticia.data_publicacao,
+                autor_email=(
+                    noticia.autor.email
+                    if noticia.autor else ""
+                ),
+            )
+        )
+
+    # Busca os comentários feitos pelo leitor
+    comentarios_banco = []
+
+    if leitor:
+        comentarios_banco = SupabaseComentario.objects.filter(
+            usuario=leitor
+        ).select_related(
+            "noticia"
+        ).order_by("-data_criacao")
+
+    meus_comentarios = []
+
+    for comentario in comentarios_banco:
+        noticia_relacionada = comentario.noticia
+
+        meus_comentarios.append(
+            SimpleNamespace(
+                id=comentario.id,
+                texto=comentario.conteudo,
+                conteudo=comentario.conteudo,
+                data_criacao=comentario.data_criacao,
+                nome=leitor.nome if leitor else "",
+                autor_email=email,
+                aprovado=(comentario.status == "publicado"),
+                status=comentario.status,
+                noticia=SimpleNamespace(
+                    id=noticia_relacionada.id,
+                    titulo=noticia_relacionada.titulo,
+                ),
+            )
+        )
+
+    regioes = [
+        ("Centro", "Centro"),
+        ("Zona Leste", "Zona Leste"),
+        ("Zona Norte", "Zona Norte"),
+        ("Zona Sul", "Zona Sul"),
+        ("Zona Oeste", "Zona Oeste"),
+    ]
 
     return render(
         request,
@@ -625,7 +1281,7 @@ def portal_leitor(request):
         {
             "noticias_salvas": noticias_salvas,
             "favoritos_ids": favoritos_ids,
-            "usuario_email": request.session.get("usuario_email"),
+            "usuario_email": email,
             "usuario_nome": request.session.get(
                 "usuario_nome", "Leitor"
             ),
@@ -638,9 +1294,59 @@ def portal_leitor(request):
             "solicitacao_enviada": (
                 request.GET.get("solicitacao") == "1"
             ),
-            "regioes": Noticia.REGIAO_CHOICES,
+            "regioes": regioes,
         },
     )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 # PEDIDO PARA VIRAR JORNALISTA — SOMENTE LEITOR
@@ -815,19 +1521,74 @@ def decidir_solicitacao(request, id, acao):
     return redirect("/administracao/#solicitacoes")
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 # ADICIONAR OU REMOVER FAVORITOS
 @require_POST
 def alternar_favorito(request, id):
+    from django.shortcuts import get_object_or_404
+    from .modelos_supabase import SupabaseNoticia
+
     if not eh_leitor(request):
         return redirect("login")
 
+    # Confirma se a notícia existe no Supabase
     get_object_or_404(
-        Noticia,
+        SupabaseNoticia,
         id=id,
         status="publicado",
     )
 
     favoritos = request.session.get("favoritos", [])
+
+    # Garante que os IDs sejam comparados como números
+    favoritos = [int(item) for item in favoritos]
 
     if id in favoritos:
         favoritos.remove(id)
