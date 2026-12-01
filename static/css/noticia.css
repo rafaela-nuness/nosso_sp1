@@ -503,3 +503,79 @@ img {
     color: var(--cinza);
     font-size: 11px;
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+/* MENSAGENS DE RETORNO DOS COMENTÁRIOS */
+
+.mensagem-erro {
+    display: block;
+    background-color: #FCE8E5;
+    color: #A52A2A;
+    border: 1px solid #E6B8B2;
+    border-left: 4px solid #C65D3A;
+    padding: 14px 18px;
+    margin: 16px 0;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.mensagem-sucesso {
+    display: block;
+    background-color: #E8F0E5;
+    color: #343D2E;
+    border: 1px solid #C5D5BE;
+    border-left: 4px solid #687D55;
+    padding: 14px 18px;
+    margin: 16px 0;
+    border-radius: 8px;
+    font-size: 14px;
+    line-height: 1.5;
+}

@@ -185,7 +185,21 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Chave da API do Geoapify (mapa da página da notícia).
 # Defina GEOAPIFY_API_KEY no arquivo .env.
-GEOAPIFY_API_KEY = os.environ.get(
-    "GEOAPIFY_API_KEY",
-    "f73beb4cb8c849f0a2ca9139a6728752"
-)
+GEOAPIFY_API_KEY = os.environ.get("GEOAPIFY_API_KEY", "")
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# Configurações do Supabase Auth
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
+SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", "").strip()
